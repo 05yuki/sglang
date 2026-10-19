@@ -1263,7 +1263,10 @@ class FusedMoE(torch.nn.Module):
                 param.data[:, :dim1, :dim2].copy_(loaded_weight)
             return
 
-        for local_expert_id in self._weight_loader_expert_ids(param, expert_id):
+        hot_shadows: list = []
+        for local_expert_id in self._weight_loader_expert_ids(
+            param, expert_id, hot_shadows
+        ):
             self._weight_loader_impl(
                 param=param,
                 loaded_weight=loaded_weight,
@@ -1271,8 +1274,18 @@ class FusedMoE(torch.nn.Module):
                 shard_id=shard_id,
                 expert_id=local_expert_id,
             )
+        for hot_param, hot_id in hot_shadows:
+            self._weight_loader_impl(
+                param=hot_param,
+                loaded_weight=loaded_weight,
+                weight_name=weight_name,
+                shard_id=shard_id,
+                expert_id=hot_id,
+            )
 
-    def _weight_loader_expert_ids(self, param: torch.nn.Parameter, expert_id: int):
+    def _weight_loader_expert_ids(
+        self, param: torch.nn.Parameter, expert_id: int, hot_shadows=None
+    ):
         """Resolve destinations before online loaders allocate a source tensor."""
         global_expert_location_metadata = (
             get_global_expert_location_metadata() if self.uses_expert_location else None
@@ -1324,6 +1337,15 @@ class FusedMoE(torch.nn.Module):
             if isinstance(self.quant_method, KTEPWrapperMethod):
                 if self.quant_method.num_gpu_experts != -1:
                     if expert_id >= self.quant_method.num_gpu_experts:
+                        if hot_shadows is not None:
+                            # kt_kv_hot_lend: experts N..N+X-1 load into the layer's shadow
+                            from sglang.srt.layers.moe import kt_kv_hot_lend
+
+                            hot = kt_kv_hot_lend.shadow_param(
+                                self.quant_method, self, param, expert_id
+                            )
+                            if hot is not None:
+                                hot_shadows.append(hot)
                         continue
             yield expert_id
 
