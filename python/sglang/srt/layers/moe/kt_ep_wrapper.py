@@ -17,6 +17,7 @@ from sglang.srt.arg_groups.model_override_base import model_config_of
 from sglang.srt.layers.quantization.base_config import FusedMoEMethodBase
 from sglang.srt.runtime_context import (
     get_exec,
+    get_flags,
     get_parallel,
     get_schedule,
 )
@@ -77,6 +78,11 @@ def create_kt_config_from_server_args(
         KTConfig if KT is configured, None otherwise
     """
     if get_exec().moe.kt_weight_path is None:
+        return None
+    # A draft model built in draft_model_build_scope (DSPARK, DFLASH) reads its own
+    # experts from the checkpoint. --kt-weight-path holds the target's layers and
+    # --kt-num-gpu-experts sizes the target's GPU side; neither describes the draft.
+    if get_flags().moe.in_speculative_scope:
         return None
 
     num_layers = getattr(
